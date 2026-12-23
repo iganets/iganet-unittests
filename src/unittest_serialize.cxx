@@ -334,3 +334,63 @@ TEST(Serialize, XmlExportAndImportIgnoreTheGlobalLocale) {
     EXPECT_TRUE(iganet::unittests::xml::bit_equal<double>(restored, source));
   }
 }
+
+
+TEST(Serialize, AccessorXmlWritesThroughStridedView) {
+  auto source = torch::arange(6, torch::kDouble).reshape({2, 3});
+  auto doc = iganet::utils::to_xml<double, 2>(source, "Matrix", 12, "grid");
+  auto backing = torch::full({3, 4}, -1., torch::kDouble);
+  auto view = backing.slice(1, 0, 4, 2).t();
+  auto accessor = view.accessor<double, 2>();
+  auto &result = iganet::utils::from_xml(doc, accessor, view.sizes(), "Matrix",
+                                         12, "grid");
+  EXPECT_EQ(&result, &accessor);
+  EXPECT_TRUE(torch::equal(source, view));
+  EXPECT_TRUE(
+      torch::equal(backing.slice(1, 1, 4, 2), torch::full_like(view.t(), -1.)));
+  EXPECT_THROW(
+      iganet::utils::from_xml(doc, accessor, {3, 2}, "Matrix", 12, "grid"),
+      std::runtime_error);
+  EXPECT_THROW(iganet::utils::from_xml(doc, accessor, view.sizes(), "Matrix",
+                                       12, "wrong"),
+               std::runtime_error);
+}
+TEST(Serialize, AccessorReadsIndexedGenericTensor) {
+  auto x = torch::arange(8, torch::kFloat).reshape({2, 2, 2});
+  iganet::utils::TensorArray2 source{x, x + 10};
+  auto doc = iganet::utils::to_xml<float, 3>(source, "Tensor", 5, "batch");
+  auto t = torch::zeros_like(x);
+  auto a = t.accessor<float, 3>();
+  auto root = doc.child("xml");
+  iganet::utils::from_xml(root, a, t.sizes(), "Tensor", 5, "batch", 1);
+  EXPECT_TRUE(torch::equal(t, source[1]));
+  EXPECT_THROW(
+      iganet::utils::from_xml(root, a, t.sizes(), "Tensor", 5, "batch", 2),
+      std::runtime_error);
+}
+TEST(Serialize, TensorArrayXmlAllocationAndIndexOrder) {
+  namespace u = iganet::utils;
+  auto x = torch::arange(3, torch::kDouble);
+  u::TensorArray2 source{x, x + 10};
+  auto doc = u::to_xml<double, 1>(source, "Matrix", 4, "items");
+  auto root = doc.child("xml");
+  root.prepend_move(root.last_child());
+  u::TensorArray2 dest{torch::empty({0}, x.options()),
+                       torch::empty({0}, x.options())};
+  u::from_xml<double, 1>(doc, dest, "Matrix", 4, true, "items");
+  for (int i = 0; i < 2; ++i)
+    EXPECT_TRUE(torch::equal(dest[i], source[i]));
+  auto alias = dest;
+  for (auto &t : dest)
+    t.zero_();
+  u::from_xml<double, 1>(root, dest, "Matrix", 4, false, "items");
+  for (int i = 0; i < 2; ++i)
+    EXPECT_TRUE(torch::equal(alias[i], source[i]));
+  dest[1] = torch::empty({2}, x.options());
+  EXPECT_THROW(
+      (u::from_xml<double, 1>(root, dest, "Matrix", 4, false, "items")),
+      std::runtime_error);
+  root.remove_child(root.first_child());
+  EXPECT_THROW((u::from_xml<double, 1>(doc, dest, "Matrix", 4, true, "items")),
+               std::runtime_error);
+}
