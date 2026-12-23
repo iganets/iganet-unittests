@@ -35,6 +35,7 @@ unittests = [
   'unittest_functionspace_specialized',
   'unittest_generator',
   'unittest_getenv',
+  'unittest_gradients',
   'unittest_igabase',
   'unittest_iganet',
   'unittest_igasolver',
