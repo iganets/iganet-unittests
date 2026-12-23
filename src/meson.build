@@ -21,6 +21,7 @@ unittests = [
   'unittest_boundary',
   'unittest_bspline_conversion',
   'unittest_bspline_eval_tr',
+  'unittest_bspline_properties',
   'unittest_charconv',
   'unittest_collocation',
   'unittest_container',
