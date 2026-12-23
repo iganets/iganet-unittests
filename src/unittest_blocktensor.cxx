@@ -391,6 +391,50 @@ TEST(BlockTensorDeathTest, RejectsOutOfRangeIndicesAndSlices) {
 }
 #endif
 
+
+TEST(BlockTensor, InverseHyperbolicAndSpecialFunctions) {
+  namespace u = iganet::utils;
+  const u::BlockTensor<torch::Tensor, 2> blocks(torch::tensor({.25, .75}),
+                                                torch::tensor({.125, .375}));
+  for (size_t i = 0; i < blocks.entries(); ++i) {
+    const auto &x = blocks(i);
+    EXPECT_TRUE(torch::allclose(u::asinh(blocks)(i), torch::asinh(x)));
+    EXPECT_TRUE(torch::allclose(u::arcsinh(blocks)(i), torch::asinh(x)));
+    EXPECT_TRUE(torch::allclose(u::atanh(blocks)(i), torch::atanh(x)));
+    EXPECT_TRUE(torch::allclose(u::arctanh(blocks)(i), torch::atanh(x)));
+    EXPECT_TRUE(torch::allclose(u::digamma(blocks)(i), torch::digamma(x)));
+    EXPECT_TRUE(torch::equal(u::fix(blocks * -5)(i), torch::trunc(x * -5)));
+  }
+}
+TEST(BlockTensor, MantissaeAndExponents) {
+  const iganet::utils::BlockTensor<torch::Tensor, 1, 2> blocks(
+      torch::tensor({-8., 0.}), torch::tensor({.125, 7.}));
+  const auto [m, e] = iganet::utils::frexp(blocks);
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_EQ(e(0, i).scalar_type(), torch::kInt32);
+    EXPECT_TRUE(torch::equal(torch::ldexp(m(0, i), e(0, i)), blocks(0, i)));
+  }
+  EXPECT_DOUBLE_EQ(m(0, 0)[0].item<double>(), -.5);
+  EXPECT_EQ(e(0, 0)[0].item<int>(), 4);
+}
+TEST(BlockTensor, ScalarArithmeticAndConstIndexing) {
+  namespace u = iganet::utils;
+  const u::BlockTensor<torch::Tensor, 1, 1, 2> x(torch::tensor({1., 3.}),
+                                                 torch::tensor({-2., 4.}));
+  auto y = x;
+  y += 2.;
+  for (size_t i = 0; i < 2; ++i) {
+    const auto &v = x(0, 0, i);
+    EXPECT_TRUE(v.is_same(*x[i]));
+    EXPECT_TRUE(torch::equal(y(i), v + 2));
+    EXPECT_TRUE(torch::equal(u::add(x, 3., .5)(i), v + 1.5));
+    EXPECT_TRUE(torch::equal(u::add(3., x, .5)(i), 3 + .5 * v));
+    EXPECT_TRUE(torch::equal(u::add(3., x)(i), 3 + v));
+    EXPECT_TRUE(torch::equal((x - 3.)(i), v - 3));
+    EXPECT_TRUE(torch::equal((3. - x)(i), 3 - v));
+  }
+}
+
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   iganet::init();
