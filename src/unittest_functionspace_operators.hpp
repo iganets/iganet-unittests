@@ -21,13 +21,13 @@ protected:
     auto g = space.space().greville();
     auto c = space.space().coeffs(0);
     for (std::size_t j = 0; j < D; ++j)
-      c += (j + 1) * g[j] * (2 * g[j] - 1);
+      c += static_cast<real_t>(j + 1) * g[j] * (2 * g[j] - 1);
     if constexpr (D > 1)
       c += 3 * g[0] * g[1];
   }
 
   torch::Tensor first(std::size_t j) const {
-    auto value = 2 * (j + 1) * x[j];
+    auto value = static_cast<real_t>(2 * (j + 1)) * x[j];
     if constexpr (D > 1)
       if (j < 2)
         value += 3 * x[1 - j];
@@ -43,7 +43,7 @@ protected:
     auto hess = space.hess(x);
     auto value = torch::zeros_like(x[0]);
     for (std::size_t j = 0; j < D; ++j) {
-      value += (j + 1) * x[j].square();
+      value += static_cast<real_t>(j + 1) * x[j].square();
       expectField(*grad[j], first(j));
       expectField(*jac[j], first(j));
       for (std::size_t k = 0; k < D; ++k)
@@ -52,13 +52,14 @@ protected:
     if constexpr (D > 1)
       value += 3 * x[0] * x[1];
     expectField(*space.eval(x)[0], value);
-    expectField(*space.lapl(x)[0], torch::full_like(x[0], D * (D + 1)));
+    expectField(*space.lapl(x)[0],
+                torch::full_like(x[0], static_cast<real_t>(D * (D + 1))));
   }
 
   template <std::size_t... I> void checkVector(std::index_sequence<I...>) {
     auto fields =
         std::make_tuple((static_cast<void>(I), space.space().clone())...);
-    ((std::get<I>(fields).coeffs(0).mul_(I + 1)), ...);
+    ((std::get<I>(fields).coeffs(0).mul_(static_cast<real_t>(I + 1))), ...);
     FunctionSpace<decltype(fields)> v(fields);
     auto jac = v.jac(x);
     auto grad = v.grad(x);
@@ -66,14 +67,15 @@ protected:
     auto div = torch::zeros_like(x[0]);
     int lapl = 0;
     for (std::size_t i = 0; i < D; ++i) {
-      div += (i + 1) * first(i);
+      div += static_cast<real_t>(i + 1) * first(i);
       lapl += (i + 1) * second(i, i);
-      expectField(*grad[i], (i + 1) * first(i));
+      expectField(*grad[i], static_cast<real_t>(i + 1) * first(i));
       for (std::size_t j = 0; j < D; ++j) {
-        expectField(*jac[i * D + j], (i + 1) * first(j));
+        expectField(*jac[i * D + j], static_cast<real_t>(i + 1) * first(j));
         for (std::size_t k = 0; k < D; ++k)
           expectField(*hess[(i * D + j) * D + k],
-                      torch::full_like(x[0], (i + 1) * second(j, k)));
+                      torch::full_like(
+                          x[0], static_cast<real_t>((i + 1) * second(j, k))));
       }
     }
     expectField(*v.div(x)[0], div);

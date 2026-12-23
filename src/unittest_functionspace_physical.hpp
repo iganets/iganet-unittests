@@ -14,7 +14,7 @@ protected:
     std::array<std::array<real_t, D>, D> B{};
     auto g = map.space().greville();
     for (std::size_t j = 0; j < D; ++j) {
-      map.space().coeffs(j).copy_(1 + (j + 2) * g[j]);
+      map.space().coeffs(j).copy_(1 + static_cast<real_t>(j + 2) * g[j]);
       B[j][j] = real_t(1) / (j + 2);
     }
     if constexpr (D > 1) {

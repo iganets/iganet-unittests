@@ -20,7 +20,7 @@ TEST_F(Physical2D, SharedGeometryOnMixedComponents) {
   auto lapl = mixed.ilapl_all(map, xi);
   forEachIndex<Mixed::nspaces()>([&]<std::size_t I>() {
     for (std::size_t j = 0; j < 2; ++j) {
-      auto expected = partial(I, j, x) / (2 + j);
+      auto expected = partial(I, j, x) / static_cast<real_t>(2 + j);
       expectField(*std::get<I>(grad)[j], expected);
       expectField(*std::get<I>(jac)[j], expected);
       for (std::size_t k = 0; k < 2; ++k)

@@ -53,7 +53,8 @@ void checkOptimized(Space &space, const Options<real_t> &options) {
   check.template operator()<axes[D - 1]>(
       [](auto i, const auto &x) { return partial(i, D - 1, x); });
   if constexpr (D > 1)
-    check.template operator()<deriv::dx + deriv::dy>(
-        [](auto i, const auto &x) { return torch::full_like(x[0], i + 1); });
+    check.template operator()<deriv::dx + deriv::dy>([](auto i, const auto &x) {
+      return torch::full_like(x[0], static_cast<real_t>(i + 1));
+    });
 }
 } // namespace iganet::unittests

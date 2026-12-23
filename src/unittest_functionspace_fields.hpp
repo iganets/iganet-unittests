@@ -14,21 +14,21 @@ namespace iganet::unittests {
 // f_i(x) = i+1 + sum_d (2i+1+d) x_d + (i+1) x_0 x_1 (last term for D >= 2).
 template <std::size_t D>
 torch::Tensor field(std::size_t i, const utils::TensorArray<D> &x) {
-  auto value = torch::full_like(x[0], i + 1);
+  auto value = torch::full_like(x[0], static_cast<real_t>(i + 1));
   for (std::size_t d = 0; d < D; ++d)
-    value += (2 * i + 1 + d) * x[d];
+    value += static_cast<real_t>(2 * i + 1 + d) * x[d];
   if constexpr (D >= 2)
-    value += (i + 1) * x[0] * x[1];
+    value += static_cast<real_t>(i + 1) * x[0] * x[1];
   return value;
 }
 
 template <std::size_t D>
 torch::Tensor partial(std::size_t i, std::size_t d,
                       const utils::TensorArray<D> &x) {
-  auto value = torch::full_like(x[0], 2 * i + 1 + d);
+  auto value = torch::full_like(x[0], static_cast<real_t>(2 * i + 1 + d));
   if constexpr (D >= 2)
     if (d < 2)
-      value += (i + 1) * x[1 - d];
+      value += static_cast<real_t>(i + 1) * x[1 - d];
   return value;
 }
 
@@ -39,11 +39,14 @@ template <class Space> void assignFields(Space &space) {
   });
 }
 
+inline constexpr double fieldTolerance =
+    512 * std::numeric_limits<real_t>::epsilon();
+
 inline void expectField(const torch::Tensor &actual,
-                        const torch::Tensor &expected) {
-  constexpr double tol = 512 * std::numeric_limits<real_t>::epsilon();
+                        const torch::Tensor &expected,
+                        double atol = fieldTolerance) {
   ASSERT_EQ(actual.sizes(), expected.sizes());
-  EXPECT_TRUE(torch::allclose(actual, expected, tol, tol))
+  EXPECT_TRUE(torch::allclose(actual, expected, fieldTolerance, atol))
       << "actual " << actual << " expected " << expected;
 }
 
@@ -96,9 +99,12 @@ protected:
         expectField(*std::get<I>(jac)[j], partial(I, j, points));
         for (std::size_t k = 0; k < D; ++k)
           expectField(*std::get<I>(hess)[j * D + k],
-                      torch::full_like(points[0], j + k == 1 ? I + 1 : 0));
+                      torch::full_like(points[0], static_cast<real_t>(
+                                                      j + k == 1 ? I + 1 : 0)));
       }
-      expectField(*std::get<I>(lapl)[0], torch::zeros_like(points[0]));
+      // The Laplacian sums D diagonal Hessian entries, each subject to roundoff.
+      expectField(*std::get<I>(lapl)[0], torch::zeros_like(points[0]),
+                  D * fieldTolerance);
     });
   }
 
@@ -107,8 +113,9 @@ protected:
       check<axes[J]>([&](auto i) { return partial(i, J, points); });
     });
     if constexpr (D >= 2)
-      check<deriv::dx + deriv::dy>(
-          [&](auto i) { return torch::full_like(points[0], i + 1); });
+      check<deriv::dx + deriv::dy>([&](auto i) {
+        return torch::full_like(points[0], static_cast<real_t>(i + 1));
+      });
   }
 };
 } // namespace iganet::unittests

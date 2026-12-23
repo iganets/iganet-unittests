@@ -13,8 +13,9 @@ TEST_F(FunctionSpaceTest, CurlOfGradientAndDivergenceOfCurl) {
   auto g = scalar.space().greville();
   auto xyz = g[0] * g[1] * g[2];
   scalar.space().coeffs(0).copy_(xyz);
-  forEachIndex<3>(
-      [&]<std::size_t I>() { v.space<I>().coeffs(0).copy_((I + 1) * xyz); });
+  forEachIndex<3>([&]<std::size_t I>() {
+    v.space<I>().coeffs(0).copy_(static_cast<real_t>(I + 1) * xyz);
+  });
 
   // Each derivative is multi-affine and hence represented exactly
   // by its values at the Greville points of this trilinear grid.

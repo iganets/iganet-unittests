@@ -32,9 +32,9 @@ class TraceTest : public FunctionSpaceTest {
     for (std::size_t d = 0; d < D; ++d) {
       if (d == face / 2) {
         if constexpr (D == 1)
-          x[d] = torch::full({1}, face % 2, options);
+          x[d] = torch::full({1}, static_cast<real_t>(face % 2), options);
         else
-          x[d] = torch::full_like(local[0], face % 2);
+          x[d] = torch::full_like(local[0], static_cast<real_t>(face % 2));
       } else {
         x[d] = local[d < face / 2 ? d : d - 1];
       }
