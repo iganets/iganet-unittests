@@ -64,4 +64,21 @@ TEST(SpecializedSpace, Mixed) {
   checkComponents<iganet::NE_RT_DG<Volume>>(
       {{4, 4, 4}, {4, 3, 3}, {3, 4, 3}, {3, 3, 4}, {3, 3, 3}});
 }
+TEST(SpecializedSpace, TracesOfExistingSplines) {
+  std::array<std::vector<T>, 2> knots{
+      {{0, 0, .25, 1, 1}, {0, 0, .125, .75, 1, 1}}};
+  Plane a(knots);
+  std::swap(knots[0], knots[1]);
+  Plane b(knots);
+  iganet::S<Plane> single(a);
+  iganet::FunctionSpace<std::tuple<Plane, Plane>> pair(std::make_tuple(a, b));
+  EXPECT_TRUE(torch::equal(single.boundary().side<iganet::west>().knots(0),
+                           a.knots(1)));
+  EXPECT_TRUE(torch::equal(pair.boundary<0>().side<iganet::west>().knots(0),
+                           a.knots(1)));
+  EXPECT_TRUE(torch::equal(pair.boundary<1>().side<iganet::west>().knots(0),
+                           b.knots(1)));
+  EXPECT_TRUE(torch::equal(single.boundary_as_tensor(),
+                           pair.boundary<0>().as_tensor()));
+}
 } // namespace

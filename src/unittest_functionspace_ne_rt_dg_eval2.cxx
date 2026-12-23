@@ -9,5 +9,6 @@ using Mixed2D = PolynomialSpaceTest<NE_RT_DG<Spline>, 2>;
 
 TEST_F(Mixed2D, Values) { checkValues(); }
 TEST_F(Mixed2D, Derivatives) { checkDerivatives(); }
+TEST_F(Mixed2D, Operators) { checkOperators(); }
 } // namespace
 } // namespace iganet::unittests

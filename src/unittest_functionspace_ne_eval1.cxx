@@ -9,5 +9,6 @@ using Nedelec1D = PolynomialSpaceTest<NE<Spline>, 1>;
 
 TEST_F(Nedelec1D, Values) { checkValues(); }
 TEST_F(Nedelec1D, Derivatives) { checkDerivatives(); }
+TEST_F(Nedelec1D, Operators) { checkOperators(); }
 } // namespace
 } // namespace iganet::unittests

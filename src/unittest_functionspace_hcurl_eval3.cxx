@@ -9,6 +9,7 @@ using HCurl3D = PolynomialSpaceTest<Hcurl<Spline>, 3>;
 
 TEST_F(HCurl3D, Values) { checkValues(); }
 TEST_F(HCurl3D, Derivatives) { checkDerivatives(); }
+TEST_F(HCurl3D, Operators) { checkOperators(); }
 
 TEST_F(HCurl3D, Curl) {
   auto curl = space.curl(points);

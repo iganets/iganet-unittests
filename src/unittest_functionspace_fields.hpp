@@ -84,6 +84,24 @@ protected:
     check<deriv::func>([&](auto i) { return field(i, points); });
   }
 
+  void checkOperators() {
+    auto grad = space.grad_all(xi);
+    auto jac = space.jac_all(xi);
+    auto hess = space.hess_all(xi);
+    auto lapl = space.lapl_all(xi);
+    forEachIndex<Space::nspaces()>([&]<std::size_t I>() {
+      SCOPED_TRACE(::testing::Message() << "component " << I);
+      for (std::size_t j = 0; j < D; ++j) {
+        expectField(*std::get<I>(grad)[j], partial(I, j, points));
+        expectField(*std::get<I>(jac)[j], partial(I, j, points));
+        for (std::size_t k = 0; k < D; ++k)
+          expectField(*std::get<I>(hess)[j * D + k],
+                      torch::full_like(points[0], j + k == 1 ? I + 1 : 0));
+      }
+      expectField(*std::get<I>(lapl)[0], torch::zeros_like(points[0]));
+    });
+  }
+
   void checkDerivatives() {
     forEachIndex<D>([&]<std::size_t J>() {
       check<axes[J]>([&](auto i) { return partial(i, J, points); });

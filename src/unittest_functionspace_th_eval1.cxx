@@ -9,5 +9,6 @@ using TaylorHood1D = PolynomialSpaceTest<TH<Spline>, 1>;
 
 TEST_F(TaylorHood1D, Values) { checkValues(); }
 TEST_F(TaylorHood1D, Derivatives) { checkDerivatives(); }
+TEST_F(TaylorHood1D, Operators) { checkOperators(); }
 } // namespace
 } // namespace iganet::unittests
