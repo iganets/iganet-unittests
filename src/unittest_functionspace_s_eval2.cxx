@@ -1,157 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "unittest_functionspace.hpp"
+#include "unittest_functionspace_eval.hpp"
 
-TEST_F(FunctionSpaceTest, S_geoDim1_degrees23) {
-  using iganet::deriv;
-  using iganet::functionspace;
-  using iganet::side;
-  using BSpline = iganet::UniformBSpline<real_t, 1, 2, 3>;
-  using Geometry = iganet::UniformBSpline<real_t, 2, 2, 3>;
-  iganet::S<BSpline> functionspace({5, 4}, iganet::init::greville, options);
-  iganet::S<Geometry> S_geometry({5, 4}, iganet::init::greville, options);
-  BSpline bspline({5, 4}, iganet::init::greville, options);
-  Geometry geometry({5, 4}, iganet::init::greville, options);
+namespace iganet::unittests {
+namespace {
+struct S2D {
+  static constexpr std::array<int64_t, 2> counts{5, 4};
+  template <short_t G> using Space = S<UniformBSpline<real_t, G, 2, 3>>;
 
-  { // Interior
-
-    auto xi = iganet::utils::to_tensorArray(
-        options, {0.0_r, 0.1_r, 0.2_r, 0.5_r, 0.75_r, 0.9_r, 1.0_r} /* u */,
-        {1.0_r, 0.2_r, 0.1_r, 0.5_r, 0.9_r, 0.75_r, 0.0_r} /* v */);
-
-    // Evaluation
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval<functionspace::interior, deriv::func, false>(
-            xi)[0]),
-        *(bspline.eval<deriv::func, false>(xi)[0])));
-
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval<functionspace::interior, deriv::dx, false>(xi)[0]),
-        *(bspline.eval<deriv::dx, false>(xi)[0])));
-
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval<functionspace::interior, deriv::dx ^ 2, false>(
-            xi)[0]),
-        *(bspline.eval<deriv::dx ^ 2, false>(xi)[0])));
-
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval<functionspace::interior, deriv::dy, false>(xi)[0]),
-        *(bspline.eval<deriv::dy, false>(xi)[0])));
-
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval<functionspace::interior, deriv::dy ^ 2, false>(
-            xi)[0]),
-        *(bspline.eval<deriv::dy ^ 2, false>(xi)[0])));
-
-    EXPECT_TRUE(
-        torch::equal(*(functionspace.eval<functionspace::interior,
-                                          deriv::dx + deriv::dy, false>(xi)[0]),
-                     *(bspline.eval<deriv::dx + deriv::dy, false>(xi)[0])));
-
-    // Evaluation from precomputed coefficients and basis functions
-    auto knot_indices =
-        functionspace.template find_knot_indices<functionspace::interior>(xi);
-    auto coeff_indices =
-        functionspace.template find_coeff_indices<functionspace::interior>(
-            knot_indices);
-
-    auto basfunc =
-        functionspace
-            .template eval_basfunc<functionspace::interior, deriv::func, false>(
-                xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::func, false>(xi)[0])));
-
-    basfunc =
-        functionspace
-            .template eval_basfunc<functionspace::interior, deriv::dx, false>(
-                xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::dx, false>(xi)[0])));
-
-    basfunc = functionspace.template eval_basfunc<functionspace::interior,
-                                                  deriv::dx ^ 2, false>(
-        xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::dx ^ 2, false>(xi)[0])));
-
-    basfunc =
-        functionspace
-            .template eval_basfunc<functionspace::interior, deriv::dy, false>(
-                xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::dy, false>(xi)[0])));
-
-    basfunc = functionspace.template eval_basfunc<functionspace::interior,
-                                                  deriv::dy ^ 2, false>(
-        xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::dy ^ 2, false>(xi)[0])));
-
-    basfunc = functionspace.template eval_basfunc<functionspace::interior,
-                                                  deriv::dx + deriv::dy, false>(
-        xi, knot_indices);
-    EXPECT_TRUE(torch::equal(
-        *(functionspace.eval_from_precomputed<functionspace::interior>(
-            basfunc, coeff_indices, xi[0].numel(), xi[0].sizes())[0]),
-        *(bspline.eval<deriv::dx + deriv::dy, false>(xi)[0])));
-
-    /// Evaluation of gradient (in parametric domain)
-    auto grad = functionspace.template grad<functionspace::interior, false>(xi);
-    auto grad_ref = bspline.grad(xi);
-
-    for (std::size_t i = 0; i < grad.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(grad)[i], *(grad_ref)[i]));
-
-    /// Evaluation of gradient (in physical domain)
-    auto igrad = functionspace.template igrad<functionspace::interior, false>(
-        S_geometry, xi);
-    auto igrad_ref = bspline.igrad(geometry, xi);
-
-    for (std::size_t i = 0; i < igrad.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(igrad)[i], *(igrad_ref)[i]));
-
-    /// Evaluation of Jacobian (in parametric domain)
-    auto jac = functionspace.template jac<functionspace::interior>(xi);
-    auto jac_ref = bspline.jac(xi);
-
-    for (std::size_t i = 0; i < jac.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(jac)[i], *(jac_ref)[i]));
-
-    /// Evaluation of Jacobian (in physical domain)
-    auto ijac = functionspace.template ijac<functionspace::interior, false>(
-        S_geometry, xi);
-    auto ijac_ref = bspline.ijac(geometry, xi);
-
-    for (std::size_t i = 0; i < ijac.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(ijac)[i], *(ijac_ref)[i]));
-
-    /// Evaluation of Hessian (in parametric domain)
-    auto hess = functionspace.template hess<functionspace::interior, false>(xi);
-    auto hess_ref = bspline.hess(xi);
-
-    for (std::size_t i = 0; i < hess.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(hess)[i], *(hess_ref)[i]));
-
-    /// Evaluation of Hessian (in physical domain)
-    auto ihess = functionspace.template ihess<functionspace::interior, false>(
-        S_geometry, xi);
-    auto ihess_ref = bspline.ihess(geometry, xi);
-
-    for (std::size_t i = 0; i < ihess.entries(); ++i)
-      EXPECT_TRUE(torch::equal(*(ihess)[i], *(ihess_ref)[i]));
+  template <short_t G> static auto references(const Options<real_t> &options) {
+    return std::tuple{
+        UniformBSpline<real_t, G, 2, 3>({5, 4}, init::greville, options)};
   }
+};
+INSTANTIATE_TYPED_TEST_SUITE_P(S2D, Interior, S2D);
+} // namespace
+} // namespace iganet::unittests
 
+// clang-format off
   // { // Boundary
 
   //   iganet::UniformBSpline<real_t, 1, 2> bspline_bdrNS(
@@ -569,4 +435,4 @@ TEST_F(FunctionSpaceTest, S_geoDim1_degrees23) {
   //                          1>(xi))[i])));
   //   }
   // }
-}
+// clang-format on
