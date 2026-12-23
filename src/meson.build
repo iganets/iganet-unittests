@@ -26,6 +26,7 @@ unittests = [
   'unittest_container',
   'unittest_core',
   'unittest_creator',
+  'unittest_dlloader',
   'unittest_dtype',
   'unittest_ezsolver',
   'unittest_fqn',
