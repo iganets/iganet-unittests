@@ -14,6 +14,8 @@
 
 #include <iganet/iganet.h>
 #include <iostream>
+#include <filesystem>
+#include <iganet/utils/uuid.hpp>
 
 #include <gtest/gtest.h>
 #include <unittest_config.hpp>
@@ -723,6 +725,77 @@ TEST(BSpline, IgANet_inequality) {
   EXPECT_FALSE(net == other);
   EXPECT_TRUE(net != other);
 }
+
+
+namespace {
+using Spaces = std::tuple<iganet::S<iganet::UniformBSpline<double, 1, 1>>>;
+using Network = iganet::IgANet<torch::optim::Adam, Spaces, Spaces>;
+struct RegressionNet : Network {
+  using Network::Network;
+  bool epoch(int64_t) override { return true; }
+  torch::Tensor loss(const torch::Tensor &y, int64_t) override {
+    return y.square().mean();
+  }
+};
+RegressionNet makeNetwork() {
+  return RegressionNet({3},
+                       {{iganet::activation::tanh}, {iganet::activation::none}},
+                       std::tuple{std::array<int64_t, 1>{2}},
+                       std::tuple{std::array<int64_t, 1>{4}});
+}
+TEST(CurrentIgANet, ParametersAndOptimizer) {
+  auto n = makeNetwork();
+  const auto &view = n;
+  EXPECT_EQ(view.nparameters(), 25);
+  EXPECT_EQ(view.named_parameters().size(), 4);
+  auto &extra = n.register_parameter("offset", torch::ones({2}), false);
+  EXPECT_FALSE(extra.requires_grad());
+  EXPECT_TRUE(view.named_parameters()["offset"].is_same(extra));
+  EXPECT_EQ(view.nparameters(), 27);
+  using Adam = torch::optim::AdamOptions;
+  n.optimizerReset(Adam(.03));
+  EXPECT_EQ(view.optimizer().param_groups().at(0).params().size(), 5);
+  n.optimizerReset(false);
+  EXPECT_DOUBLE_EQ(view.optimizerOptions().lr(), .03);
+  const Adam opts(.06);
+  n.optimizerOptionsReset(opts, 0);
+  EXPECT_DOUBLE_EQ(n.optimizerOptions().lr(), .06);
+  n.optimizerOptionsReset(Adam(.07), 0);
+  EXPECT_DOUBLE_EQ(view.optimizerOptions().lr(), .07);
+  EXPECT_THROW(n.optimizerOptions(1), std::runtime_error);
+  EXPECT_THROW(view.optimizerOptions(1), std::runtime_error);
+  EXPECT_THROW(n.optimizerOptionsReset(opts, 1), std::runtime_error);
+}
+TEST(CurrentIgANet, ForwardLossAndCheckpoint) {
+  auto n = makeNetwork();
+  auto input = torch::tensor({.25, .75}, torch::kDouble);
+  n.inputs(input);
+  EXPECT_TRUE(torch::equal(n.inputs(0), input));
+  auto y = n.net()->forward(input);
+  n.eval();
+  EXPECT_TRUE(torch::equal(n.outputs(0), y));
+  EXPECT_NEAR(n.evaluateLoss(), y.square().mean().item<double>(), 1e-12);
+  n.optimizerOptionsReset(torch::optim::AdamOptions(.07));
+  const auto path =
+      std::filesystem::temp_directory_path() / iganet::utils::uuid::create();
+  struct Cleanup {
+    std::filesystem::path p;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove(p, ec);
+    }
+  } cleanup{path};
+  n.save(path.string(), "fit");
+  RegressionNet restored;
+  restored.load(path.string(), "fit");
+  EXPECT_TRUE(n == restored);
+  EXPECT_TRUE(torch::equal(restored.outputs(0), y));
+  EXPECT_TRUE(torch::equal(restored.net()->forward(input), y));
+  EXPECT_DOUBLE_EQ(restored.optimizerOptions().lr(), .07);
+  restored.inputs(torch::zeros_like(input));
+  EXPECT_TRUE(n != restored);
+}
+} // namespace
 
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
