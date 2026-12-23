@@ -105,3 +105,74 @@ TEST(Nurbs, WeightsAndRationalLinearValuesSurviveArchive) {
   loaded.weights().fill_(1.);
   EXPECT_DOUBLE_EQ(c.weights()[1].item<double>(), 3.);
 }
+
+
+namespace {
+using LinearNurbs = iganet::NonUniformNurbs<double, 1, 1>;
+using Knots1D = std::array<std::vector<double>, 1>;
+const Knots1D linearKnots{{{0, 0, .25, 1, 1}}};
+TEST(Nurbs, NonuniformKnotInsertionPreservesRationalDerivativeAndWeights) {
+  LinearNurbs unit(linearKnots);
+  EXPECT_TRUE(torch::equal(unit.weights(), torch::ones_like(unit.weights())));
+  // Homogeneous coordinates (3t,1+2t) at the degree-one Greville points.
+  iganet::utils::TensorArray2 c{torch::tensor({0., .75, 3.}, torch::kDouble),
+                                torch::tensor({1., 1.5, 3.}, torch::kDouble)};
+  LinearNurbs curve(linearKnots, c, true);
+  c[1].zero_();
+  const auto t = torch::linspace(.05, .95, 10, curve.weights().options());
+  auto check = [&](const LinearNurbs &s, double scale) {
+    auto h = s.eval(t);
+    auto d = s.eval<iganet::deriv::dx>(t);
+    EXPECT_TRUE(torch::allclose(h(1), scale * (1 + 2 * t)));
+    EXPECT_TRUE(torch::allclose(h(0) / h(1), 3 * t / (1 + 2 * t)));
+    auto derivative = (d(0) * h(1) - h(0) * d(1)) / h(1).square();
+    EXPECT_TRUE(torch::allclose(derivative, 3 / (1 + 2 * t).square()));
+  };
+  check(curve, 1);
+  curve.insert_knots({torch::tensor({.625}, t.options())});
+  EXPECT_TRUE(torch::equal(curve.weights(),
+                           torch::tensor({1., 1.5, 2.25, 3.}, t.options())));
+  check(curve, 1);
+  curve.coeffs(0).mul_(5);
+  curve.weights().mul_(5);
+  check(curve, 5);
+}
+TEST(Nurbs, ValidateNonuniformWeights) {
+  auto t = torch::tensor({0., 1., 2.}, torch::kDouble);
+  iganet::utils::TensorArray2 c{t, t.clone()};
+  LinearNurbs valid(linearKnots, c);
+  EXPECT_TRUE(valid.weights().is_same(c[1]));
+  for (double bad : {-1., std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+    c[1][0] = bad;
+    EXPECT_THROW(LinearNurbs(linearKnots, c), std::invalid_argument);
+  }
+  c[1].zero_();
+  EXPECT_THROW(LinearNurbs(linearKnots, c), std::invalid_argument);
+  c[1] = torch::ones({2}, t.options());
+  EXPECT_THROW(LinearNurbs(linearKnots, c), std::invalid_argument);
+}
+TEST(Nurbs, ElevatedBezierArcHasSameWeightFunctionAndEllipse) {
+  using Arc = iganet::NonUniformNurbs<double, 2, 2>;
+  using Cubic = Arc::self_type<1>;
+  static_assert(Cubic::geoDim() == 2 && Cubic::degree(0) == 3);
+  const double w = std::sqrt(.5);
+  iganet::utils::TensorArray3 q{torch::tensor({2., 2 * w, 0.}, torch::kDouble),
+                                torch::tensor({0., w, 1.}, torch::kDouble),
+                                torch::tensor({1., w, 1.}, torch::kDouble)};
+  iganet::utils::TensorArray3 elevated;
+  for (int i = 0; i < 3; ++i) {
+    auto &p = q[i];
+    elevated[i] = torch::stack(
+        {p[0], (p[0] + 2 * p[1]) / 3, (2 * p[1] + p[2]) / 3, p[2]});
+  }
+  Arc arc({{{0, 0, 0, 1, 1, 1}}}, q);
+  Cubic cubic({{{0, 0, 0, 0, 1, 1, 1, 1}}}, elevated);
+  auto t = torch::linspace(0, 1, 17, q[0].options());
+  auto a = arc.eval(t), b = cubic.eval(t);
+  for (int i = 0; i < 3; ++i)
+    EXPECT_TRUE(torch::allclose(a(i), b(i)));
+  EXPECT_TRUE(
+      torch::allclose((b(0) / 2).square() + b(1).square(), b(2).square()));
+}
+} // namespace
