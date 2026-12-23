@@ -797,6 +797,77 @@ TEST(CurrentIgANet, ForwardLossAndCheckpoint) {
 }
 } // namespace
 
+
+namespace {
+struct AffineFit : RegressionNet {
+  using RegressionNet::RegressionNet;
+  torch::Tensor loss(const torch::Tensor &y, int64_t) override {
+    outputs(y);
+    auto t = torch::linspace(0, 1, 13, y.options());
+    auto f = std::get<0>(outputs()).space().eval(t);
+    return (f(0) - (2 * t - 1)).square().mean();
+  }
+};
+void runFit(AffineFit &model, int steps) {
+  model.options()
+      .max_epoch(steps)
+      .min_loss(0)
+      .min_loss_change(0)
+      .min_loss_rel_change(0);
+  model.train();
+}
+AffineFit seededFit() {
+  torch::manual_seed(19);
+  return AffineFit({5},
+                   {{iganet::activation::tanh}, {iganet::activation::none}},
+                   std::tuple{std::array<int64_t, 1>{2}},
+                   std::tuple{std::array<int64_t, 1>{4}});
+}
+TEST(CurrentIgANet, FitAffineSplineAndResumeAdam) {
+  auto model = seededFit();
+  model.optimizerReset(torch::optim::AdamOptions(.04));
+  double initial = model.evaluateLoss();
+  runFit(model, 12);
+  EXPECT_EQ(model.statistics().steps, 12);
+  EXPECT_EQ(model.statistics().evaluations, 12);
+  ASSERT_TRUE(model.parameters().front().grad().defined());
+  EXPECT_GT(model.parameters().front().grad().norm().item<double>(), 0.);
+  auto duplicate = seededFit();
+  duplicate.optimizerReset(torch::optim::AdamOptions(.04));
+  runFit(duplicate, 12);
+  EXPECT_DOUBLE_EQ(duplicate.evaluateLoss(), model.evaluateLoss());
+  torch::serialize::OutputArchive out;
+  std::stringstream bytes;
+  model.write(out).save_to(bytes);
+  torch::serialize::InputArchive in;
+  in.load_from(bytes);
+  AffineFit resumed;
+  resumed.read(in);
+  runFit(resumed, 50);
+  runFit(model, 50);
+  EXPECT_LT(model.evaluateLoss(), .01 * initial);
+  EXPECT_NEAR(model.evaluateLoss(), resumed.evaluateLoss(), 1e-12);
+  auto p = model.parameters(), q = resumed.parameters();
+  ASSERT_EQ(p.size(), q.size());
+  for (size_t i = 0; i < p.size(); ++i)
+    EXPECT_TRUE(torch::allclose(p[i], q[i], 1e-10, 1e-12));
+}
+TEST(CurrentIgANet, EarlyStoppingAndStatisticsReset) {
+  auto model = seededFit();
+  model.options().max_epoch(10).min_loss(model.evaluateLoss() + 1.);
+  model.train();
+  EXPECT_EQ(model.statistics().steps, 1);
+  model.resetStatistics();
+  EXPECT_EQ(model.statistics().steps, 0);
+  EXPECT_EQ(model.statistics().evaluations, 0);
+  EXPECT_DOUBLE_EQ(model.statistics().compute_seconds, 0);
+  model.options().min_loss(0.).min_loss_change(1e-6);
+  model.optimizerReset(torch::optim::AdamOptions(0.));
+  model.train();
+  EXPECT_EQ(model.statistics().steps, 2);
+}
+} // namespace
+
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   iganet::init();
