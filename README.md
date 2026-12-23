@@ -26,6 +26,32 @@ In both cases, the tests can be run via
 make test
 ```
 
+## Function space tests
+
+Keep general API and serialization tests in `src/unittest_functionspace.cxx`
+and construction checks in `src/unittest_functionspace_components.cxx`.
+For numerical tests, use one source per family and parametric dimension.
+For example, `unittest_functionspace_rt_eval3.cxx` tests 3D Raviart–Thomas
+evaluation and `unittest_functionspace_rt_boundary3.cxx` tests its traces.
+
+- Use the `Interior` suite in `unittest_functionspace_eval.hpp` to compare
+  a space with independently constructed field and geometry splines.
+- Use `PolynomialSpaceTest` in `unittest_functionspace_fields.hpp` to check
+  component values and derivatives against analytic polynomials on a
+  nonuniform grid. See `unittest_functionspace_hcurl_eval3.cxx` for additional
+  operator tests.
+- Use `TraceTest` in `unittest_functionspace_boundary.hpp` for values and
+  tangential derivatives on all faces.
+
+Register each new executable in `src/meson.build` and rerun CMake configuration
+to discover new sources. From the CMake build directory, run the full group or
+select a family with a regular expression.
+
+```shell
+ctest -R '^unittest_functionspace' --output-on-failure
+ctest -R '^unittest_functionspace_rt_' --output-on-failure
+```
+
 ## Building with Meson
 
 The unit tests can also be built with [Meson](https://mesonbuild.com) (1.3.0 or newer) and Ninja. The Meson build sits beside the CMake build and does not replace it. It builds one executable per `src/unittest_*.cxx` and registers each as a test.

@@ -4,47 +4,8 @@
 
 #include "unittest_functionspace.hpp"
 
-#include <array>
-#include <tuple>
-#include <utility>
-
 namespace iganet::unittests {
 using iganet::functionspace::interior;
-
-template <std::size_t N, class F> void forEachIndex(F f) {
-  [&]<std::size_t... I>(std::index_sequence<I...>) {
-    (f.template operator()<I>(), ...);
-  }(std::make_index_sequence<N>{});
-}
-
-// Scalar spaces take one array. Product spaces take one array per component.
-template <class Space, class T> auto perComponent(const T &arg) {
-  if constexpr (Space::nspaces() == 1)
-    return arg;
-  else
-    return [&]<std::size_t... I>(std::index_sequence<I...>) {
-      return std::make_tuple((static_cast<void>(I), arg)...);
-    }(std::make_index_sequence<Space::nspaces()>{});
-}
-
-template <std::size_t D> auto evaluationPoints(const Options<real_t> &options) {
-  using namespace literals;
-  utils::TensorArray<D> points;
-  points[0] = torch::tensor({0.0_r, 0.1_r, 0.2_r, 0.5_r, 0.75_r, 0.9_r, 1.0_r},
-                            options);
-  if constexpr (D >= 2)
-    points[1] = torch::tensor(
-        {1.0_r, 0.2_r, 0.1_r, 0.5_r, 0.9_r, 0.75_r, 0.0_r}, options);
-  if constexpr (D >= 3)
-    points[2] = torch::tensor(
-        {0.2_r, 0.5_r, 0.75_r, 0.9_r, 1.0_r, 0.0_r, 0.1_r}, options);
-  if constexpr (D >= 4)
-    points[3] = torch::tensor({0.1_r, 0.1_r, 0.2_r, 0.3_r, 0.3_r, 0.0_r, 0.1_r},
-                              options);
-  return points;
-}
-
-constexpr std::array axes{deriv::dx, deriv::dy, deriv::dz, deriv::dt};
 
 template <std::size_t D, class F> void mixedDerivatives(F check) {
   forEachIndex<D>([&]<std::size_t I>() {

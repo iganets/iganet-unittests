@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "unittest_functionspace_fields.hpp"
+
+namespace iganet::unittests {
+namespace {
+using Spline = NonUniformBSpline<real_t, 1, 1, 1>;
+using Mixed2D = PolynomialSpaceTest<NE_RT_DG<Spline>, 2>;
+
+TEST_F(Mixed2D, Values) { checkValues(); }
+TEST_F(Mixed2D, Derivatives) { checkDerivatives(); }
+} // namespace
+} // namespace iganet::unittests
