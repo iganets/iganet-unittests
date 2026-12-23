@@ -333,3 +333,67 @@ TEST(MultiPatchDeathTest, RejectsOutOfRangePatchAccess) {
   EXPECT_DEATH_IF_SUPPORTED((void)patches.patch(0), "");
 }
 #endif
+
+
+namespace {
+using SurfacePatch = iganet::BSplinePatch<double, 2, 2>;
+using Domain = iganet::MultiPatch<SurfacePatch>;
+using Sheet = iganet::NonUniformBSpline<double, 2, 1, 1>;
+TEST(MultiPatch, ReversedTraceAcrossPermutedAxes) {
+  auto left = std::make_shared<Sheet>(std::array<int64_t, 2>{3, 3});
+  auto right = std::make_shared<Sheet>(std::array<int64_t, 2>{3, 3});
+  right->transform(
+      [](auto p) { return std::array<double, 2>{1 + p[1], 1 - p[0]}; });
+  Domain domain;
+  domain.addPatch(left);
+  domain.addPatch(right);
+  EXPECT_EQ(domain.nboundaries(), 8);
+  domain.addInterface(0, iganet::east, 1, iganet::south);
+  domain.interface(0).setMapping({1, 0}, {1, 0});
+  EXPECT_THROW(domain.addInterface(1, iganet::south, 0, iganet::east),
+               std::invalid_argument);
+  EXPECT_EQ(domain.nboundaries(), 6);
+  auto t = torch::linspace(0, 1, 9, left->coeffs(0).options());
+  auto check = [&] {
+    auto a = left->eval(iganet::utils::TensorArray2{torch::ones_like(t), t});
+    auto b =
+        right->eval(iganet::utils::TensorArray2{1 - t, torch::zeros_like(t)});
+    for (int d = 0; d < 2; ++d)
+      EXPECT_TRUE(torch::allclose(a(d), b(d)));
+  };
+  EXPECT_TRUE(torch::equal(left->knots(1), right->knots(0)));
+  check();
+  right->insert_knots(
+      {torch::tensor({.25}, t.options()), torch::empty({0}, t.options())});
+  EXPECT_FALSE(torch::equal(left->knots(1), right->knots(0)));
+  check();
+  Domain copy;
+  copy.from_json(domain.to_json());
+  Domain restored;
+  restored.from_xml(copy.to_xml());
+  auto actual = restored.to_json(), expected = domain.to_json();
+  EXPECT_EQ(actual["interfaces"], expected["interfaces"]);
+  copy.patch(0).from_tensor(torch::zeros_like(left->as_tensor()));
+  EXPECT_FALSE(torch::equal(left->as_tensor(), copy.patch(0).as_tensor()));
+  domain.removeInterface(0);
+  EXPECT_EQ(domain.nboundaries(), 8);
+  EXPECT_EQ(domain.to_json().at("boundaries").size(), 8);
+  EXPECT_EQ(copy.ninterfaces(), 1);
+}
+TEST(MultiPatch, RejectsMalformedTopology) {
+  Domain d;
+  for (int i = 0; i < 2; ++i)
+    d.addPatch(std::make_shared<Sheet>(std::array<int64_t, 2>{2, 2}));
+  d.addInterface(0, iganet::east, 1, iganet::west);
+  auto j = d.to_json();
+  j["interfaces"][0]["direction"] = {0, 0};
+  EXPECT_THROW(d.from_json(j), std::runtime_error);
+  auto doc = d.to_xml();
+  for (auto line :
+       {"0 2", "0 2 1 1 0 1 1", "0 2 1 1 0 1 1 3", "0 2 1 1 0 1 1 1 extra"}) {
+    doc.child("xml").child("MultiPatch").child("interfaces").text().set(line);
+    EXPECT_THROW(d.from_xml(doc), std::runtime_error);
+  }
+  EXPECT_EQ(d.ninterfaces(), 1);
+}
+} // namespace
