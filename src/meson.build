@@ -28,6 +28,7 @@ unittests = [
   'unittest_ezsolver',
   'unittest_fqn',
   'unittest_functionspace',
+  'unittest_functionspace_specialized',
   'unittest_getenv',
   'unittest_igabase',
   'unittest_iganet',
