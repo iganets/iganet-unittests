@@ -29,6 +29,7 @@ unittests = [
   'unittest_fqn',
   'unittest_functionspace',
   'unittest_functionspace_specialized',
+  'unittest_generator',
   'unittest_getenv',
   'unittest_igabase',
   'unittest_iganet',
