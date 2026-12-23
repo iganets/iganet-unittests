@@ -67,6 +67,23 @@ protected:
       local = evaluationPoints<D - 1>(options);
   }
 
+  void checkKnotRestrictions() {
+    forEachIndex<Space::nspaces()>([&]<std::size_t I>() {
+      const auto &spline = space.template space<I>();
+      const auto &faces = space.template boundary<I>().sides();
+      forEachIndex<2 * D>([&]<std::size_t F>() {
+        const auto &face = std::get<F>(faces);
+        SCOPED_TRACE(::testing::Message()
+                     << "component " << I << ", face " << F);
+        for (std::size_t j = 0; j + 1 < D; ++j) {
+          auto axis = j < F / 2 ? j : j + 1;
+          EXPECT_EQ(face.ncoeffs(j), spline.ncoeffs(axis));
+          EXPECT_TRUE(torch::equal(face.knots(j), spline.knots(axis)));
+        }
+      });
+    });
+  }
+
   void checkValues() {
     constexpr auto b = functionspace::boundary;
     auto xi = coordinates();

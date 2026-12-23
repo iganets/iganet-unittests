@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include <iganet/iganet.h>
 #include <gtest/gtest.h>
+#include <iganet/iganet.h>
 #include <unittest_config.hpp>
-
 
 namespace {
 using T = iganet::unittests::real_t;
 using Line = iganet::NonUniformBSpline<T, 1, 1>;
 using Plane = iganet::NonUniformBSpline<T, 1, 1, 1>;
 using Volume = iganet::NonUniformBSpline<T, 1, 1, 1, 1>;
+using Hypervolume = iganet::NonUniformBSpline<T, 1, 1, 1, 1, 1>;
 template <class Space, size_t D, size_t N>
 void checkComponents(const int (&expected)[N][D]) {
+  static_assert(Space::nspaces() == N);
   std::array<int64_t, D> counts;
   counts.fill(3);
   std::array<std::vector<T>, D> knots;
@@ -34,16 +35,26 @@ void checkComponents(const int (&expected)[N][D]) {
 TEST(SpecializedSpace, TaylorHood) {
   checkComponents<iganet::TH<Line>>({{5}, {3}});
   checkComponents<iganet::TH<Plane>>({{5, 5}, {5, 5}, {3, 3}});
+  checkComponents<iganet::TH<Volume>>(
+      {{5, 5, 5}, {5, 5, 5}, {5, 5, 5}, {3, 3, 3}});
+  checkComponents<iganet::TH<Hypervolume>>(
+      {{5, 5, 5, 5}, {5, 5, 5, 5}, {5, 5, 5, 5}, {5, 5, 5, 5}, {3, 3, 3, 3}});
 }
 TEST(SpecializedSpace, Nedelec) {
   checkComponents<iganet::NE<Line>>({{4}, {3}});
   checkComponents<iganet::NE<Plane>>({{4, 5}, {5, 4}, {3, 3}});
   checkComponents<iganet::NE<Volume>>(
       {{4, 5, 5}, {5, 4, 5}, {5, 5, 4}, {3, 3, 3}});
+  checkComponents<iganet::NE<Hypervolume>>(
+      {{4, 5, 5, 5}, {5, 4, 5, 5}, {5, 5, 4, 5}, {5, 5, 5, 4}, {3, 3, 3, 3}});
 }
 TEST(SpecializedSpace, RaviartThomas) {
   checkComponents<iganet::RT<Line>>({{4}, {3}});
   checkComponents<iganet::RT<Plane>>({{4, 3}, {3, 4}, {3, 3}});
+  checkComponents<iganet::RT<Volume>>(
+      {{4, 3, 3}, {3, 4, 3}, {3, 3, 4}, {3, 3, 3}});
+  checkComponents<iganet::RT<Hypervolume>>(
+      {{4, 3, 3, 3}, {3, 4, 3, 3}, {3, 3, 4, 3}, {3, 3, 3, 4}, {3, 3, 3, 3}});
 }
 TEST(SpecializedSpace, HCurl) {
   checkComponents<iganet::Hcurl<Volume>>({{3, 4, 4}, {4, 3, 4}, {4, 4, 3}});
