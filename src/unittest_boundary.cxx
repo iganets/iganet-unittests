@@ -1165,7 +1165,7 @@ TEST_F(BoundaryTest, Boundary_move_constructor) {
 
 TEST_F(BoundaryTest, Boundary_read_write) {
   std::filesystem::path filename =
-      std::filesystem::temp_directory_path() / std::to_string(rand());
+      std::filesystem::temp_directory_path() / iganet::utils::uuid::create();
   using BSpline = iganet::UniformBSpline<real_t, 1, 2, 3>;
   iganet::Boundary<BSpline> boundary_out({5, 4}, iganet::init::greville,
                                          options);

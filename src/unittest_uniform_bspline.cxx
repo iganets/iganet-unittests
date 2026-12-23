@@ -751,7 +751,7 @@ TEST_F(BSplineTest, UniformBSpline_clone_coeffs_constructor) {
 
 TEST_F(BSplineTest, UniformBSpline_read_write) {
   std::filesystem::path filename =
-      std::filesystem::temp_directory_path() / std::to_string(rand());
+      std::filesystem::temp_directory_path() / iganet::utils::uuid::create();
   iganet::UniformBSpline<real_t, 3, 3, 4> bspline_out(
       {4, 5}, iganet::init::greville, options);
   bspline_out.save(filename.c_str());

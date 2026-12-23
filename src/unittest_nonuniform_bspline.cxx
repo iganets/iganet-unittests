@@ -636,7 +636,7 @@ TEST_F(BSplineTest, NonUniformBSpline_clone_coeffs_constructor) {
 
 TEST_F(BSplineTest, NonUniformBSpline_read_write) {
   std::filesystem::path filename =
-      std::filesystem::temp_directory_path() / std::to_string(rand());
+      std::filesystem::temp_directory_path() / iganet::utils::uuid::create();
   iganet::NonUniformBSpline<real_t, 3, 1, 2, 3> bspline_out(
       {{{0.0_r, 0.0_r, 0.5_r, 1.0_r, 1.0_r},
         {0.0_r, 0.0_r, 0.0_r, 1.0_r, 1.0_r, 1.0_r},
