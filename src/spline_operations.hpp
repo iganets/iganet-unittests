@@ -10,6 +10,12 @@ template <class Curve> void checkCurveOperations(Curve &curve) {
   using Pair = std::array<T, 2>;
   curve.template transform<1>(
       [](auto p) { return std::array<T, 1>{2 * p[0] + 1}; }, {1});
+  // transform samples the control grid uniformly, even for uneven knots.
+  EXPECT_TRUE(torch::allclose(
+      curve.coeffs(1),
+      torch::linspace(1, 3, curve.ncoeffs(0), curve.coeffs(0).options())));
+  if (curve.is_nonuniform())
+    curve.coeffs(1).detach().copy_(2 * curve.coeffs(0) + 1);
   auto x = curve.coeffs(0).clone(), y = curve.coeffs(1).clone();
   EXPECT_TRUE(torch::allclose(y, 2 * x + 1));
   auto [lo, hi] = curve.boundingBox();

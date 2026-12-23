@@ -14,6 +14,7 @@
 
 #include <common.hpp>
 #include <xml_charconv.hpp>
+#include "spline_operations.hpp"
 #include <filesystem>
 #include <iganet/iganet.h>
 #include <iostream>
@@ -2504,6 +2505,32 @@ TEST_F(BSplineTest, NonUniformBSpline_to_from_xml_locale) {
       bspline_in.knots(0), bspline_out.knots(0)));
   EXPECT_TRUE(iganet::unittests::xml::bit_equal<real_t>(
       bspline_in.coeffs(0), bspline_out.coeffs(0)));
+}
+
+
+TEST_F(BSplineTest, NonUniformCurveOperations) {
+  using Curve = iganet::NonUniformBSpline<real_t, 2, 1>;
+  Curve curve({{{0, 0, 0.25_r, 1, 1}}}, iganet::init::greville, options);
+  EXPECT_NEAR(curve.coeffs(0)[1].item<double>(), .25, 1e-6);
+  iganet::unittests::checkCurveOperations(curve);
+  auto moved = curve.translate({1, 2});
+  auto sample = torch::tensor({.125, .625}, curve.coeffs(0).options());
+  auto v = moved.eval(sample);
+  EXPECT_TRUE(torch::allclose(*v[0], sample + 1));
+  EXPECT_TRUE(torch::allclose(*v[1], 2 * sample + 3));
+}
+TEST_F(BSplineTest, NonUniformSurfaceNormals) {
+  using Surface = iganet::NonUniformBSpline<real_t, 3, 1, 1>;
+  Surface s({{{0, 0, .25_r, 1, 1}, {0, 0, .75_r, 1, 1}}}, iganet::init::zeros,
+            options);
+  s.transform([](auto p) { return std::array<real_t, 3>{p[0], p[1], 0}; });
+  auto x = iganet::utils::to_tensorArray(options, {0.125_r, 0.625_r},
+                                         {0.375_r, 0.875_r});
+  auto n = s.nv(x);
+  EXPECT_TRUE(torch::allclose(*n[2], torch::full_like(x[0], 4. / 3.)));
+  auto rotated = s.rotate({0, 0, std::numbers::pi_v<real_t> / 2});
+  EXPECT_TRUE(torch::allclose(rotated.coeffs(0), -s.coeffs(1), 1e-5, 1e-6));
+  EXPECT_TRUE(torch::allclose(rotated.coeffs(1), s.coeffs(0), 1e-5, 1e-6));
 }
 
 int main(int argc, char **argv) {
