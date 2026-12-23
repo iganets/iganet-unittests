@@ -2174,6 +2174,74 @@ TEST_F(BoundaryTest, Boundary_parDim4_sides_mutable) {
       torch::full_like(std::get<0>(boundary_ref.sides()).coeffs(0), 42.0)));
 }
 
+
+TEST_F(BoundaryTest, TogglesAutogradOnEverySide) {
+  using B = iganet::UniformBSpline<real_t, 1, 2, 2>;
+  iganet::Boundary<B> b({3, 4}, iganet::init::greville, options);
+  EXPECT_EQ(b.ncumcoeffs(), 14);
+  for (bool enabled : {true, false}) {
+    ASSERT_EQ(&b.set_requires_grad(enabled), &b);
+    auto check = [&](auto &s) {
+      EXPECT_EQ(s.requires_grad(), enabled);
+      EXPECT_EQ(s.coeffs(0).requires_grad(), enabled);
+      EXPECT_EQ(s.knots(0).requires_grad(), enabled);
+    };
+    std::apply([&](auto &...s) { (check(s), ...); }, b.sides());
+  }
+  std::ostringstream stream;
+  stream << b;
+  EXPECT_FALSE(stream.str().empty());
+}
+TEST_F(BoundaryTest, IndexedEvaluationAndQuadraticSideDerivatives) {
+  using B = iganet::UniformBSpline<real_t, 1, 2, 2>;
+  iganet::Boundary<B> field({3, 3}, iganet::init::zeros, options),
+      geometry({3, 3}, iganet::init::greville, options);
+  // Bernstein coefficients (0,0,1) represent t squared.
+  std::apply([](auto &...s) { (s.coeffs(0).index_put_({2}, 1.), ...); },
+             field.sides());
+  auto t = iganet::utils::to_tensorArray(options, {0.25_r, 0.5_r, 0.75_r});
+  auto x = std::tuple{t, t, t, t};
+  auto k = field.find_knot_indices(x);
+  auto c = field.find_coeff_indices(k);
+  auto check = [](const auto &values, const torch::Tensor &expected) {
+    std::apply(
+        [&](const auto &...side) {
+          EXPECT_TRUE((torch::allclose(*side[0], expected, 1e-5, 1e-6) && ...));
+        },
+        values);
+  };
+  check(field.eval(x, k), t[0].square());
+  check(field.eval(x, k, c), t[0].square());
+  check(field.eval_from_precomputed(field.eval_basfunc(x), c, x),
+        t[0].square());
+  auto two = torch::full_like(t[0], 2.);
+  check(field.grad(x), 2 * t[0]);
+  check(field.jac(x, k), 2 * t[0]);
+  check(field.hess(x, k, c), two);
+  check(field.lapl(x), two);
+  check(field.div(x), 2 * t[0]);
+  check(field.igrad(geometry.sides(), x), 2 * t[0]);
+  check(field.ijac(geometry.sides(), x), 2 * t[0]);
+  check(field.ihess(geometry.sides(), x), two);
+  check(field.ilapl(geometry.sides(), x), two);
+  check(field.idiv(geometry.sides(), x), 2 * t[0]);
+}
+TEST_F(BoundaryTest, CurlOnPlanarFaces) {
+  using B = iganet::UniformBSpline<real_t, 2, 1, 1, 1>;
+  iganet::Boundary<B> b({2, 2, 2}, iganet::init::greville, options),
+      g({2, 2, 2}, iganet::init::greville, options);
+  auto set = [](auto &face) {
+    face.transform([](const std::array<real_t, 2> x) {
+      return std::array<real_t, 2>{-x[1], x[0]};
+    });
+  };
+  std::apply([&](auto &...s) { (set(s), ...); }, b.sides());
+  auto uv = iganet::utils::to_tensorArray(options, {0.25_r}, {0.5_r});
+  auto x = std::tuple{uv, uv, uv, uv, uv, uv};
+  EXPECT_NEAR(std::get<0>(b.curl(x))[0]->item<double>(), 2, 1e-5);
+  EXPECT_NEAR(std::get<5>(b.icurl(g.sides(), x))[0]->item<double>(), 2, 1e-5);
+}
+
 int main(int argc, char **argv) {
   ::testing::InitGoogleTest(&argc, argv);
   iganet::init();
