@@ -41,6 +41,7 @@ unittests = [
   'unittest_igasolver',
   'unittest_index_sequence',
   'unittest_integer_pow',
+  'unittest_invalid_inputs',
   'unittest_linalg',
   'unittest_matrix',
   'unittest_memory',
