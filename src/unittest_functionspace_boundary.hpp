@@ -84,6 +84,28 @@ protected:
     });
   }
 
+  void checkRefinement() {
+    const auto x = evaluationPoints<D>(options);
+    auto check = [&] {
+      checkKnotRestrictions();
+      checkValues();
+      checkDerivatives();
+      forEachIndex<Space::nspaces()>([&]<std::size_t I>() {
+        auto &s = space.template space<I>();
+        expectField(*s.eval(x)[0], field(I, x));
+      });
+    };
+    auto before = space.template space<0>().ncoeffs();
+    space.uniform_refine(2, D - 1);
+    auto after = space.template space<0>().ncoeffs();
+    EXPECT_GT(after[D - 1], before[D - 1]);
+    for (std::size_t j = 0; j + 1 < D; ++j)
+      EXPECT_EQ(after[j], before[j]);
+    check();
+    space.uniform_refine(1, 0);
+    check();
+  }
+
   void checkValues() {
     constexpr auto b = functionspace::boundary;
     auto xi = coordinates();
