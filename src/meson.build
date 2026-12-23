@@ -51,6 +51,7 @@ unittests = [
   'unittest_optimizer',
   'unittest_options',
   'unittest_patch',
+  'unittest_precision',
   'unittest_serialize',
   'unittest_solver',
   'unittest_sysinfo',

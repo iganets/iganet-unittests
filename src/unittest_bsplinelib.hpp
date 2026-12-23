@@ -29,6 +29,24 @@
 #include <gtest/gtest.h>
 
 #pragma once
+#include <limits>
+
+template <int Order>
+inline ::testing::AssertionResult
+derivatives_close(const torch::Tensor &actual, const torch::Tensor &expected) {
+  // Alternative contractions and the inverse geometry map round differently
+  // near zero. Second derivatives contain two inverse span factors.
+  const double eps = std::numeric_limits<float>::epsilon();
+  const double atol = actual.scalar_type() == torch::kFloat
+                          ? (Order == 1 ? 32 : 512) * eps
+                          : 1e-8;
+  if (torch::allclose(actual, expected, 1e-5, atol))
+    return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure()
+         << "Derivative order " << Order << " max error "
+         << (actual - expected).abs().max().item<double>()
+         << " absolute tolerance " << atol;
+}
 
 template <typename Spline> auto to_bsplinelib_bspline(const Spline &bspline) {
   static_assert(Spline::geoDim() < 5, "Unsupported geometric dimension");
@@ -143,14 +161,31 @@ void test_bspline_eval(const Spline &bspline,
     return d_query;
   }();
 
+  // A nearly cancelling derivative can be much smaller than its summands.
+  // Estimate its absolute roundoff from the local dot product, per point.
+  std::array<torch::Tensor, Spline::geoDim()> scales;
+  if constexpr (std::is_same_v<typename Spline::value_type, float>) {
+    const auto indices = bspline.find_knot_indices(xi);
+    auto active = bspline.find_coeff_indices(indices);
+    auto basis = bspline.template eval_basfunc<deriv>(xi, indices).abs();
+    for (iganet::short_t j = 0; j < Spline::geoDim(); ++j) {
+      auto values = bspline.coeffs(j).index_select(0, active).view_as(basis);
+      scales[j] = (basis * values.abs()).sum(0).clamp_min(1);
+    }
+  }
+
   Coordinate bsplinelib_val(Spline::geoDim());
   for (int64_t i = 0; i < xi[0].size(0); ++i) {
     bsplinelib_bspline.EvaluateDerivative(query(i), bsplinelib_deriv.data(),
                                           bsplinelib_val.data());
     for (iganet::short_t j = 0; j < Spline::geoDim(); ++j) {
+      double bound = tol;
+      if constexpr (std::is_same_v<typename Spline::value_type, float>)
+        bound = 16 * std::numeric_limits<float>::epsilon() *
+                scales[j][i].template item<double>();
       EXPECT_NEAR(
           bspline_val(j)[i].template item<typename Spline::value_type>(),
-          bsplinelib_val[j], tol);
+          bsplinelib_val[j], bound);
     }
   }
 }
@@ -170,37 +205,37 @@ void test_bspline_grad(const Spline &bspline, const TensorArray_t &xi,
     bspline_grad_val = bspline.grad(xi);
 
   if constexpr (Spline::parDim() == 1) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 2) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 3) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 2),
         bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 4) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 2),
         bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_grad_val(0, 3),
         bspline.template eval<iganet::deriv::dt, memory_optimized>(xi)(0)));
   }
@@ -225,37 +260,37 @@ void test_bspline_igrad(const Geometry_t &geometry, const Spline &bspline,
     bspline_igrad_val = bspline.igrad(geometry, xi);
 
   if constexpr (Spline::parDim() == 1) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 2) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 3) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 2),
         bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(0)));
   } else if constexpr (Spline::parDim() == 4) {
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 0),
         bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 1),
         bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 2),
         bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(0)));
-    EXPECT_TRUE(torch::allclose(
+    EXPECT_TRUE(derivatives_close<1>(
         bspline_igrad_val(0, 3),
         bspline.template eval<iganet::deriv::dt, memory_optimized>(xi)(0)));
   }
@@ -277,28 +312,28 @@ void test_bspline_jac(const Spline &bspline, const TensorArray_t &xi,
 
   if constexpr (Spline::parDim() >= 1) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_jac_val(k, 0),
           bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 2) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_jac_val(k, 1),
           bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 3) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_jac_val(k, 2),
           bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 4) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_jac_val(k, 3),
           bspline.template eval<iganet::deriv::dt, memory_optimized>(xi)(k)));
   }
@@ -324,28 +359,28 @@ void test_bspline_ijac(const Geometry_t &geometry, const Spline &bspline,
 
   if constexpr (Spline::parDim() >= 1) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_ijac_val(k, 0),
           bspline.template eval<iganet::deriv::dx, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 2) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_ijac_val(k, 1),
           bspline.template eval<iganet::deriv::dy, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 3) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_ijac_val(k, 2),
           bspline.template eval<iganet::deriv::dz, memory_optimized>(xi)(k)));
   }
 
   if constexpr (Spline::parDim() >= 4) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<1>(
           bspline_ijac_val(k, 3),
           bspline.template eval<iganet::deriv::dt, memory_optimized>(xi)(k)));
   }
@@ -368,7 +403,7 @@ void test_bspline_hess(const Spline &bspline, const TensorArray_t &xi,
 
   if constexpr (Spline::parDim() >= 1) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(0, 0, k),
           bspline.template eval<iganet::deriv::dx ^ 2, memory_optimized>(xi)(
               k)));
@@ -376,15 +411,15 @@ void test_bspline_hess(const Spline &bspline, const TensorArray_t &xi,
 
   if constexpr (Spline::parDim() >= 2) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(0, 1, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(1, 0, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(1, 1, k),
           bspline.template eval<iganet::deriv::dy ^ 2, memory_optimized>(xi)(
               k)));
@@ -393,23 +428,23 @@ void test_bspline_hess(const Spline &bspline, const TensorArray_t &xi,
 
   if constexpr (Spline::parDim() >= 3) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(0, 2, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(1, 2, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(2, 0, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(2, 1, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(2, 2, k),
           bspline.template eval<iganet::deriv::dz ^ 2, memory_optimized>(xi)(
               k)));
@@ -418,31 +453,31 @@ void test_bspline_hess(const Spline &bspline, const TensorArray_t &xi,
 
   if constexpr (Spline::parDim() >= 4) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(0, 3, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(1, 3, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(2, 3, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(3, 0, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(3, 1, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(3, 2, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_hess_val(3, 3, k),
           bspline.template eval<iganet::deriv::dt ^ 2, memory_optimized>(xi)(
               k)));
@@ -469,9 +504,23 @@ void test_bspline_ihess(const Geometry_t &geometry, const Spline &bspline,
   } else
     bspline_ihess_val = bspline.ihess(geometry, xi);
 
-  if constexpr (Spline::parDim() >= 1) {
+  // The float Greville coefficients only approximate an identity map.
+  // Include its curvature in the 1D chain rule, especially near endpoints.
+  if constexpr (Spline::parDim() == 1 &&
+                std::is_same_v<typename Spline::value_type, float>) {
+    using iganet::deriv;
+    auto dx = geometry.template eval<deriv::dx>(xi);
+    auto dxx = geometry.template eval<deriv::dx ^ 2>(xi);
+    EXPECT_TRUE(derivatives_close<1>(dx(0), torch::ones_like(dx(0))));
+    auto du = bspline.template eval<deriv::dx, memory_optimized>(xi);
+    auto duu = bspline.template eval<deriv::dx ^ 2, memory_optimized>(xi);
+    for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
+      auto expected = (duu(k) * dx(0) - du(k) * dxx(0)) / dx(0).pow(3);
+      EXPECT_TRUE(derivatives_close<2>(bspline_ihess_val(0, 0, k), expected));
+    }
+  } else if constexpr (Spline::parDim() >= 1) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k)
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(0, 0, k),
           bspline.template eval<iganet::deriv::dx ^ 2, memory_optimized>(xi)(
               k)));
@@ -479,15 +528,15 @@ void test_bspline_ihess(const Geometry_t &geometry, const Spline &bspline,
 
   if constexpr (Spline::parDim() >= 2) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(0, 1, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(1, 0, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(1, 1, k),
           bspline.template eval<iganet::deriv::dy ^ 2, memory_optimized>(xi)(
               k)));
@@ -496,23 +545,23 @@ void test_bspline_ihess(const Geometry_t &geometry, const Spline &bspline,
 
   if constexpr (Spline::parDim() >= 3) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(0, 2, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(1, 2, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(2, 0, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(2, 1, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(2, 2, k),
           bspline.template eval<iganet::deriv::dz ^ 2, memory_optimized>(xi)(
               k)));
@@ -521,31 +570,31 @@ void test_bspline_ihess(const Geometry_t &geometry, const Spline &bspline,
 
   if constexpr (Spline::parDim() >= 4) {
     for (iganet::short_t k = 0; k < Spline::geoDim(); ++k) {
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(0, 3, k),
           bspline.template eval<iganet::deriv::dx + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(1, 3, k),
           bspline.template eval<iganet::deriv::dy + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(2, 3, k),
           bspline.template eval<iganet::deriv::dz + iganet::deriv::dt,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(3, 0, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dx,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(3, 1, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dy,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(3, 2, k),
           bspline.template eval<iganet::deriv::dt + iganet::deriv::dz,
                                 memory_optimized>(xi)(k)));
-      EXPECT_TRUE(torch::allclose(
+      EXPECT_TRUE(derivatives_close<2>(
           bspline_ihess_val(3, 3, k),
           bspline.template eval<iganet::deriv::dt ^ 2, memory_optimized>(xi)(
               k)));
