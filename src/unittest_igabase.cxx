@@ -14,6 +14,8 @@
 
 #include <iganet/iganet.h>
 #include <gtest/gtest.h>
+#include <iganet/utils/uuid.hpp>
+#include <filesystem>
 
 namespace {
 
@@ -83,3 +85,64 @@ TEST(IgADataset, MissingFilesystemInputIsRejected) {
                    std::string("/path/that/does/not/exist/iganet.xml")),
                std::runtime_error);
 }
+
+
+namespace {
+using Curve = iganet::UniformBSpline<double, 1, 1>;
+template <bool supervised, class Source>
+void checkLoad(const Source &source, const torch::Tensor &values) {
+  iganet::IgADataset<supervised> dataset;
+  Curve scratch({2}, iganet::init::zeros);
+  dataset.add_geometryMap(scratch, source);
+  dataset.add_geometryMap(Curve{}, source);
+  ASSERT_EQ(*dataset.size(), 2);
+  dataset.add_referenceData(scratch, source);
+  dataset.add_referenceData(Curve{}, source);
+  dataset.add_referenceData(TensorObject(values), [](auto x) { return x + 2; });
+  ASSERT_EQ(*dataset.size(), 6);
+  if constexpr (supervised)
+    for (int i = 0; i < 3; ++i) {
+      dataset.add_solution(scratch, source);
+      dataset.add_solution(Curve{}, source);
+    }
+  for (size_t i = 0; i < 6; ++i) {
+    auto sample = dataset.get(i);
+    EXPECT_TRUE(torch::equal(
+        sample.data, torch::cat({values, i % 3 == 2 ? values + 2 : values})));
+    if constexpr (supervised)
+      EXPECT_TRUE(torch::equal(sample.target, values));
+  }
+}
+TEST(IgADataset, LoadSplineSamplesFromDocumentNodeFileAndDirectory) {
+  Curve spline({3}, iganet::init::greville);
+  auto doc = spline.to_xml();
+  auto folder =
+      std::filesystem::temp_directory_path() / iganet::utils::uuid::create();
+  ASSERT_TRUE(std::filesystem::create_directory(folder));
+  struct Cleanup {
+    std::filesystem::path p;
+    ~Cleanup() {
+      std::error_code ec;
+      std::filesystem::remove_all(p, ec);
+    }
+  } cleanup{folder};
+  auto file = folder / "sample.xml";
+  ASSERT_TRUE(doc.save_file(file.c_str()));
+  ASSERT_TRUE(doc.save_file((folder / "ignored.txt").c_str()));
+  auto verify = [&](const auto &source) {
+    checkLoad<false>(source, spline.as_tensor());
+    checkLoad<true>(source, spline.as_tensor());
+  };
+  verify(doc);
+  verify(doc.child("xml"));
+  verify(file.string());
+  verify(folder.string());
+}
+TEST(IgADataset, SelectLabelledSpline) {
+  Curve spline({3}, iganet::init::greville);
+  auto doc = spline.to_xml(7, "geometry");
+  iganet::IgADataset<false> dataset;
+  dataset.add_geometryMap(Curve{}, doc, 7, "geometry");
+  EXPECT_TRUE(torch::equal(dataset.get(0).data, spline.as_tensor()));
+}
+} // namespace
