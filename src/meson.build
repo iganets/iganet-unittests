@@ -29,6 +29,7 @@ unittests = [
   'unittest_getenv',
   'unittest_igabase',
   'unittest_iganet',
+  'unittest_igasolver',
   'unittest_index_sequence',
   'unittest_integer_pow',
   'unittest_linalg',
