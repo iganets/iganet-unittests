@@ -394,3 +394,72 @@ TEST(Serialize, TensorArrayXmlAllocationAndIndexOrder) {
   EXPECT_THROW((u::from_xml<double, 1>(doc, dest, "Matrix", 4, true, "items")),
                std::runtime_error);
 }
+
+
+TEST(Serialize, RejectsInconsistentSplineJsonWithoutMutatingDestination) {
+  using Curve = iganet::NonUniformBSpline<double, 1, 1>;
+  Curve c({{{0, 0, .25, 1, 1}}});
+  auto original = c.to_json();
+  auto reject = [&](auto modify) {
+    auto bad = original;
+    modify(bad);
+    EXPECT_THROW(c.from_json(bad), std::exception);
+    EXPECT_EQ(c.to_json(), original);
+  };
+  reject([](auto &j) { j.erase("coeffs"); });
+  reject([](auto &j) { j["ncoeffs"][0] = 4; });
+  reject([](auto &j) { j["nknots"][0] = 5.5; });
+  reject([](auto &j) { j["knots"][0][2] = -1.; });
+  reject([](auto &j) { j["coeffs"][0].push_back(9); });
+  reject([](auto &j) { j["degrees"].push_back(1); });
+}
+TEST(Serialize, LegacySplineOnlyXmlAndActivationArchive) {
+  using Space = iganet::S<iganet::UniformBSpline<double, 1, 1>>;
+  Space space({4}), restored;
+  auto legacy = space.space().to_xml(9, "old");
+  ASSERT_FALSE(legacy.child("xml").child("Boundary"));
+  restored.from_xml(legacy, 9, "old");
+  EXPECT_TRUE(
+      torch::equal(restored.space().as_tensor(), space.space().as_tensor()));
+  torch::serialize::OutputArchive out;
+  out.write(
+      "old.type",
+      torch::tensor({static_cast<int64_t>(iganet::activation::logsoftmax)}));
+  std::stringstream data;
+  out.save_to(data);
+  torch::serialize::InputArchive in;
+  in.load_from(data);
+  iganet::LogSoftmax softmax(1);
+  softmax.read(in, "old");
+  EXPECT_EQ(softmax.options().dim(), 1);
+}
+TEST(Serialize, ExactSplineValuesAcrossTextFormats) {
+  using Curve = iganet::NonUniformBSpline<double, 1, 1>;
+  Curve c({{{0, 0, std::nextafter(.25, 1.), 1, 1}}});
+  c.coeffs(0).copy_(
+      torch::tensor({std::nextafter(1., 2.), -1.e-90, 1.e90}, torch::kDouble));
+  Curve json, xml;
+  json.from_json(nlohmann::json::parse(c.to_json().dump()));
+  std::ostringstream stream;
+  c.to_xml().save(stream);
+  pugi::xml_document doc;
+  ASSERT_TRUE(doc.load_string(stream.str().c_str()));
+  xml.from_xml(doc);
+  for (auto copy : {&json, &xml}) {
+    EXPECT_TRUE(torch::equal(c.knots(0), copy->knots(0)));
+    EXPECT_TRUE(torch::equal(c.coeffs(0), copy->coeffs(0)));
+  }
+}
+TEST(Serialize, MalformedXmlIsRejected) {
+  pugi::xml_document doc;
+  EXPECT_FALSE(doc.load_string("<xml><Matrix></xml>"));
+  auto x = torch::ones({3}, torch::kDouble);
+  auto source = iganet::utils::to_xml<double, 1>(x);
+  auto node = source.child("xml").child("Matrix");
+  for (const auto *data : {"1 2", "1 2 3 4", "1 bad 3"}) {
+    node.text().set(data);
+    EXPECT_THROW((iganet::utils::from_xml<double, 1>(source, x)),
+                 std::runtime_error);
+    EXPECT_TRUE(torch::equal(x, torch::ones_like(x)));
+  }
+}
