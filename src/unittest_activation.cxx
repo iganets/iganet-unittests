@@ -17,7 +17,6 @@
 
 #include <filesystem>
 #include <sstream>
-#include <filesystem>
 
 namespace {
 
@@ -179,4 +178,93 @@ TEST(Activation, InstanceNormArchiveRoundTrip) {
   EXPECT_DOUBLE_EQ(loaded.options().eps(), 0.0009765625);
   EXPECT_DOUBLE_EQ(loaded.options().momentum(), 0.25);
   EXPECT_FALSE(loaded.options().use_input_stats());
+}
+
+
+namespace {
+void checkArchive(const iganet::ActivationFunction &source,
+                  iganet::ActivationFunction &&loaded) {
+  std::ostringstream before, after;
+  before << source;
+  SCOPED_TRACE(before.str());
+  torch::serialize::OutputArchive output;
+  std::stringstream bytes;
+  source.write(output, "test").save_to(bytes);
+  torch::serialize::InputArchive input;
+  input.load_from(bytes);
+  loaded.read(input, "test");
+  after << loaded;
+  EXPECT_EQ(before.str(), after.str());
+  auto x = torch::linspace(-2., 2., 16, torch::kDouble).reshape({2, 2, 4});
+  torch::manual_seed(42);
+  auto expected = source.apply(x.clone());
+  torch::manual_seed(42);
+  EXPECT_TRUE(torch::allclose(loaded.apply(x.clone()), expected));
+}
+} // namespace
+TEST(Activation, RandomizedWrappersMatchTorch) {
+  namespace F = torch::nn::functional;
+  auto x = torch::linspace(-2, 2, 12, torch::kDouble).view({3, 4});
+  for (bool hard : {false, true}) {
+    torch::manual_seed(17);
+    auto y = iganet::GumbelSoftmax(.7, 1, hard).apply(x);
+    torch::manual_seed(17);
+    EXPECT_TRUE(torch::equal(
+        y, F::gumbel_softmax(
+               x, F::GumbelSoftmaxFuncOptions().tau(.7).dim(1).hard(hard))));
+    EXPECT_TRUE(torch::allclose(y.sum(1), torch::ones_like(x.select(1, 0))));
+  }
+  auto options = F::RReLUFuncOptions().lower(.1).upper(.4).training(true);
+  torch::manual_seed(12);
+  auto y = iganet::RReLU(options).apply(x);
+  torch::manual_seed(12);
+  EXPECT_TRUE(torch::equal(y, F::rrelu(x, options)));
+}
+TEST(Activation, StatelessArchives) {
+  using namespace iganet;
+  checkArchive(None{}, None{});
+  checkArchive(GELU{}, GELU{});
+  checkArchive(Hardsigmoid{}, Hardsigmoid{});
+  checkArchive(Hardswish{}, Hardswish{});
+  checkArchive(LogSigmoid{}, LogSigmoid{});
+  checkArchive(Mish{}, Mish{});
+  checkArchive(Sigmoid{}, Sigmoid{});
+  checkArchive(SiLU{}, SiLU{});
+  checkArchive(Softsign{}, Softsign{});
+  checkArchive(Tanh{}, Tanh{});
+  checkArchive(Tanhshrink{}, Tanhshrink{});
+}
+TEST(Activation, NormalizationArchives) {
+  using namespace iganet;
+  auto weight = torch::tensor({1.5, .75}, torch::kDouble);
+  auto bias = torch::tensor({.25, -.5}, torch::kDouble);
+  checkArchive(BatchNorm(bias, weight, weight, bias, .001, .2),
+               BatchNorm({}, {}));
+  checkArchive(GroupNorm(2, weight, bias, .001), GroupNorm(1));
+  checkArchive(LayerNorm({4}, torch::ones({4}, torch::kDouble),
+                         torch::ones({4}, torch::kDouble), .001),
+               LayerNorm({2}));
+  checkArchive(LocalResponseNorm(2, .1, .6, 1.2), LocalResponseNorm(1));
+  checkArchive(Normalize(1., .001, 2), Normalize{});
+}
+TEST(Activation, ConfiguredArchives) {
+  using namespace iganet;
+  checkArchive(ELU(1.5, true), ELU{});
+  checkArchive(GLU(1), GLU{});
+  checkArchive(GumbelSoftmax(.7, 1, true), GumbelSoftmax{});
+  checkArchive(Hardshrink(.75), Hardshrink{});
+  checkArchive(Hardtanh(-.25, .75, true), Hardtanh{});
+  checkArchive(LeakyReLU(.25, true), LeakyReLU{});
+  checkArchive(LogSoftmax(1), LogSoftmax(0));
+  checkArchive(PReLU(torch::tensor({.3}, torch::kDouble)), PReLU({}));
+  checkArchive(ReLU(true), ReLU{});
+  checkArchive(ReLU6(true), ReLU6{});
+  checkArchive(RReLU(.1, .4, true), RReLU{});
+  checkArchive(RReLU(torch::nn::functional::RReLUFuncOptions().training(true)), RReLU{});
+  checkArchive(SELU(true), SELU{});
+  checkArchive(Softmax(1), Softmax(0));
+  checkArchive(Softmin(1), Softmin(0));
+  checkArchive(Softplus(2., 3.), Softplus{});
+  checkArchive(Softshrink(.75), Softshrink{});
+  checkArchive(Threshold(.2, -.8, true), Threshold(0., 0.));
 }
