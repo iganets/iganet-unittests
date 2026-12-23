@@ -77,3 +77,52 @@ TEST(TensorArray, BlockTensorAndDeviceAwareAccessorOverloads) {
   EXPECT_DOUBLE_EQ(accessors[0][0][0], 5.0);
   EXPECT_DOUBLE_EQ(accessors[1][0][1], 8.0);
 }
+
+
+TEST(TensorArray, StridedAccessorsShareOnlyTheRequestedStorage) {
+  auto backing = torch::arange(24, torch::kDouble).reshape({2, 3, 4});
+  auto x = backing.transpose(0, 2);
+  ASSERT_FALSE(x.is_contiguous());
+  iganet::utils::TensorArray2 tensors{x, x.clone()};
+  auto access = iganet::utils::to_tensorAccessor<double, 3>(tensors);
+  EXPECT_EQ(access[0].stride(0), x.stride(0));
+  access[0][3][2][1] = -10;
+  EXPECT_DOUBLE_EQ(backing[1][2][3].item<double>(), -10);
+  EXPECT_DOUBLE_EQ(access[1][3][2][1], 23);
+  auto [owners, views] =
+      iganet::utils::to_tensorAccessor<double, 3>(tensors, torch::kCPU);
+  EXPECT_TRUE(owners[0].is_same(x));
+  tensors[1] = torch::Tensor{};
+  views[1][0][1][1] = 99;
+  EXPECT_DOUBLE_EQ(owners[1][0][1][1].item<double>(), 99);
+  EXPECT_DOUBLE_EQ(views[0][0][1][1], 16);
+}
+TEST(TensorArray, DeviceConversionKeepsTemporaryStorageAlive) {
+  auto [owners, views] = iganet::utils::to_tensorAccessor<float, 4>(
+      iganet::utils::TensorArray1{
+          torch::arange(12, torch::kFloat).reshape({2, 1, 2, 3})},
+      torch::kCPU);
+  EXPECT_TRUE(owners[0].is_cpu());
+  EXPECT_FLOAT_EQ(views[0][1][0][1][2], 11);
+  if (torch::cuda::is_available()) {
+    auto gpu = owners[0].cuda();
+    auto [cpu, copied] =
+        iganet::utils::to_tensorAccessor<float, 4>(gpu, torch::kCPU);
+    EXPECT_TRUE(torch::equal(cpu, owners[0]));
+    copied[0][0][0][0] = 42;
+    EXPECT_FLOAT_EQ(gpu.flatten()[0].item<float>(), 0);
+  }
+}
+TEST(TensorArray, EmptyAndIncompatibleAccessors) {
+  namespace u = iganet::utils;
+  u::TensorArray<0> none;
+  EXPECT_TRUE((u::to_tensorAccessor<float, 2>(none).empty()));
+  u::TensorArray1 empty{torch::empty({0, 3}, torch::kFloat)};
+  auto a = u::to_tensorAccessor<float, 2>(empty);
+  EXPECT_EQ(a[0].size(0), 0);
+  EXPECT_EQ(a[0].size(1), 3);
+  EXPECT_THROW((u::to_tensorAccessor<float, 1>(empty)), c10::Error);
+  u::TensorArray2 mixed{torch::ones({2}, torch::kFloat),
+                        torch::ones({2}, torch::kDouble)};
+  EXPECT_THROW((u::to_tensorAccessor<float, 1>(mixed)), c10::Error);
+}
